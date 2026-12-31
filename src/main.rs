@@ -571,10 +571,21 @@ async fn scan_one_keyword(state: &AppState, kw: &str) -> Option<Value> {
     prices.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let med_price = if prices.is_empty() { 0.0 } else { prices[prices.len() / 2] };
     let is_digital_gold = digital_ratio >= 60 && max_views >= 300 && max_fav >= 15;
+    let dcr = if comp > 0 {
+        ((max_views as f64 / comp as f64) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
     let (score, tier) = if !is_digital_gold {
         (0, "PHYSICAL_TRAP")
+    } else if dcr >= 50.0 {
+        (score_keyword(comp, max_fav, max_views, med_price).0, "SUPER GOLD")
+    } else if dcr >= 15.0 {
+        (score_keyword(comp, max_fav, max_views, med_price).0, "GOOD")
+    } else if dcr >= 5.0 {
+        (score_keyword(comp, max_fav, max_views, med_price).0, "FAIR")
     } else {
-        score_keyword(comp, max_fav, max_views, med_price)
+        (score_keyword(comp, max_fav, max_views, med_price).0, "SKIP")
     };
     Some(json!({
         "keyword": kw.trim(),
@@ -586,6 +597,7 @@ async fn scan_one_keyword(state: &AppState, kw: &str) -> Option<Value> {
         "digital_count": digital_count,
         "sample_count": sample_count,
         "is_digital_gold": is_digital_gold,
+        "dcr": dcr,
         "score": score,
         "tier": tier
     }))
@@ -614,11 +626,13 @@ async fn api_scan_keywords(
         }
     }
     rows.sort_by(|a, b| {
-        b["score"]
-            .as_i64()
-            .unwrap_or(0)
-            .cmp(&a["score"].as_i64().unwrap_or(0))
-            .then_with(|| a["comp"].as_i64().unwrap_or(999999).cmp(&b["comp"].as_i64().unwrap_or(999999)))
+        let ag = a["is_digital_gold"].as_bool().unwrap_or(false);
+        let bg = b["is_digital_gold"].as_bool().unwrap_or(false);
+        bg.cmp(&ag).then_with(|| {
+            let ad = a["dcr"].as_f64().unwrap_or(0.0);
+            let bd = b["dcr"].as_f64().unwrap_or(0.0);
+            bd.partial_cmp(&ad).unwrap_or(std::cmp::Ordering::Equal)
+        })
     });
     Json(json!({"ok": true, "results": rows})).into_response()
 }
