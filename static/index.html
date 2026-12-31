@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#F23E68">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/static/manifest.json">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/logo-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/static/logo-512.png">
 <title>StudioJCozy Command Center</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -23,7 +24,7 @@
 <!-- PIN Lock Modal -->
 <div id="pin-modal" class="fixed inset-0 z-50 bg-pink-600/95 backdrop-blur flex items-center justify-center p-5 hidden">
   <div class="bg-white rounded-3xl p-7 w-full max-w-xs text-center shadow-2xl">
-    <div class="text-5xl mb-2">🦆</div>
+    <img src="/static/logo-192.png" alt="StudioJCozy" class="w-20 h-20 rounded-full mx-auto mb-3 shadow-md border-2 border-pink-200 object-cover">
     <h2 class="brand text-xl font-bold text-pink-600">StudioJCozy</h2>
     <p class="text-xs text-gray-500 mt-1 mb-4">กรุณาใส่รหัส PIN 4 หลักเพื่อเข้าแอพ</p>
     <input id="pin-input" type="password" inputmode="numeric" maxlength="8" placeholder="••••"
@@ -37,7 +38,7 @@
 <header class="sticky top-0 z-30 bg-[#F23E68] text-white px-4 py-3 shadow-md">
   <div class="max-w-3xl mx-auto flex items-center justify-between">
     <div class="flex items-center gap-2.5">
-      <div class="w-9 h-9 rounded-full bg-white flex items-center justify-center text-xl shadow">🦆</div>
+      <img src="/static/logo-192.png" alt="StudioJCozy" class="w-10 h-10 rounded-full bg-white shadow border border-white/60 object-cover">
       <div>
         <h1 class="brand text-base font-bold leading-tight">StudioJCozy</h1>
         <p class="text-[11px] text-pink-100">Rust Cloud Command Center</p>
@@ -54,12 +55,23 @@
 
   <!-- TAB 1: DASHBOARD -->
   <section id="tab-dash" class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex gap-1.5 text-[11px]" id="range-pills">
+        <button onclick="setRange('today')" id="rp-today" class="px-3 py-1 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold">วันนี้</button>
+        <button onclick="setRange('7d')" id="rp-7d" class="px-3 py-1 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold">7 วัน</button>
+        <button onclick="setRange('30d')" id="rp-30d" class="px-3 py-1 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold">30 วัน</button>
+        <button onclick="setRange('all')" id="rp-all" class="px-3 py-1 rounded-full bg-pink-600 text-white font-bold">ทั้งหมด</button>
+      </div>
+      <a href="https://www.etsy.com/your/shops/StudioJCozy/stats" target="_blank" class="text-[11px] px-3 py-1 rounded-full bg-teal-50 text-teal-700 border border-teal-200 font-bold">📊 Etsy Stats (Visits/คำค้น) ↗</a>
+    </div>
+
     <div id="dash-kpis" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-      <div class="card p-3.5"><div class="text-[11px] text-gray-500">ยอดขายรวม</div><div id="k-sales" class="text-2xl font-bold text-pink-600">—</div></div>
-      <div class="card p-3.5"><div class="text-[11px] text-gray-500">ประมาณการรายได้</div><div id="k-rev" class="text-2xl font-bold text-emerald-600">—</div><div id="k-rev-usd" class="text-[10px] text-gray-400"></div></div>
-      <div class="card p-3.5"><div class="text-[11px] text-gray-500">วิวรวม / หัวใจ</div><div id="k-views" class="text-xl font-bold text-gray-800">—</div><div id="k-favs" class="text-[11px] text-pink-500 font-semibold"></div></div>
+      <div class="card p-3.5"><div id="lbl-sales" class="text-[11px] text-gray-500">ยอดขาย (ทั้งหมด)</div><div id="k-sales" class="text-2xl font-bold text-pink-600">—</div><div id="k-sales-sub" class="text-[10px] text-gray-400"></div></div>
+      <div class="card p-3.5"><div class="text-[11px] text-gray-500">ประมาณการรายได้*</div><div id="k-rev" class="text-2xl font-bold text-emerald-600">—</div><div id="k-rev-usd" class="text-[10px] text-gray-400"></div></div>
+      <div class="card p-3.5"><div id="lbl-views" class="text-[11px] text-gray-500">วิวสะสม / หัวใจ</div><div id="k-views" class="text-xl font-bold text-gray-800">—</div><div id="k-favs" class="text-[11px] text-pink-500 font-semibold"></div></div>
       <div class="card p-3.5"><div class="text-[11px] text-gray-500">Active / เรตติ้ง</div><div id="k-act" class="text-xl font-bold text-teal-600">—</div><div id="k-rat" class="text-[11px] text-amber-500 font-bold"></div></div>
     </div>
+    <p class="text-[10px] text-gray-400 px-1">*ประมาณการรายได้คำนวณจากยอดขาย × ราคากลางหลังลด 70% (ยังไม่หักค่าธรรมเนียม Etsy) • ยอดรายวัน/7วัน/30วัน เก็บ Snapshot อัตโนมัติทุกชั่วโมงบน Oracle Cloud</p>
 
     <div class="card p-4">
       <h2 class="brand text-sm font-bold text-gray-800 mb-2">🔔 แจ้งเตือนล่าสุด (ออเดอร์ / รีวิว / QC)</h2>
@@ -160,8 +172,21 @@ if ('serviceWorker' in navigator) {
 
 let PIN = localStorage.getItem('sj_pin') || '';
 let curTab = 'dash';
+let curRange = 'all';
 let allJobs = [];
 let qFilter = 'ALL';
+
+function setRange(r) {
+  curRange = r;
+  ['today','7d','30d','all'].forEach(k => {
+    const b = document.getElementById('rp-' + k);
+    if (!b) return;
+    b.className = k === r
+      ? 'px-3 py-1 rounded-full bg-pink-600 text-white font-bold'
+      : 'px-3 py-1 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold';
+  });
+  loadDashboard();
+}
 
 async function api(path, opts = {}) {
   const headers = Object.assign({ 'Content-Type': 'application/json', 'x-app-pin': PIN }, opts.headers || {});
@@ -206,14 +231,24 @@ function refreshActiveTab() { switchTab(curTab); }
 
 async function loadDashboard() {
   try {
-    const d = await api('/api/dashboard');
+    const d = await api('/api/dashboard?range=' + curRange);
     if (!d.ok) return;
     const s = d.shop;
-    document.getElementById('k-sales').textContent = s.sales.toLocaleString();
-    document.getElementById('k-rev').textContent = '฿' + Math.round(s.est_net_thb).toLocaleString();
-    document.getElementById('k-rev-usd').textContent = '~$' + s.est_net_usd.toFixed(2) + ' net';
-    document.getElementById('k-views').textContent = s.total_views.toLocaleString();
-    document.getElementById('k-favs').textContent = '❤️ ' + s.total_favs.toLocaleString() + ' favs';
+    const p = d.period || {};
+    const labels = { today: 'วันนี้', '7d': '7 วันล่าสุด', '30d': '30 วันล่าสุด', all: 'ทั้งหมด' };
+    document.getElementById('lbl-sales').textContent = `ยอดขาย (${labels[curRange] || 'ทั้งหมด'})`;
+    document.getElementById('lbl-views').textContent = curRange === 'all' ? 'วิวสะสม / หัวใจ' : `วิวเพิ่ม (${labels[curRange]})`;
+    const dispSales = curRange === 'all' ? s.sales : (p.sales_delta ?? 0);
+    const dispViews = curRange === 'all' ? s.total_views : (p.views_delta ?? 0);
+    const dispFavs  = curRange === 'all' ? s.total_favs : (p.favs_delta ?? 0);
+    document.getElementById('k-sales').textContent = (curRange === 'all' ? '' : '+') + dispSales.toLocaleString();
+    document.getElementById('k-sales-sub').textContent = curRange === 'all' ? 'สะสมตั้งแต่เปิดร้าน' : `รวมทั้งร้าน ${s.sales} sales`;
+    const dispUsd = curRange === 'all' ? s.est_net_usd : (p.est_net_usd ?? 0);
+    const dispThb = curRange === 'all' ? s.est_net_thb : (p.est_net_thb ?? 0);
+    document.getElementById('k-rev').textContent = '฿' + Math.round(dispThb).toLocaleString();
+    document.getElementById('k-rev-usd').textContent = '~$' + dispUsd.toFixed(2) + ' (ประมาณการ)';
+    document.getElementById('k-views').textContent = (curRange === 'all' ? '' : '+') + dispViews.toLocaleString();
+    document.getElementById('k-favs').textContent = '❤️ ' + (curRange === 'all' ? '' : '+') + dispFavs.toLocaleString() + ' favs';
     document.getElementById('k-act').textContent = s.active_listings + ' ชิ้น';
     document.getElementById('k-rat').textContent = '★ ' + (s.rating || 5).toFixed(1) + ' (' + s.review_count + ')';
 

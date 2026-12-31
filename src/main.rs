@@ -257,7 +257,58 @@ async fn api_verify_pin(State(state): State<AppState>, Json(req): Json<PinReq>) 
     Json(json!({ "ok": ok }))
 }
 
-async fn api_dashboard(State(state): State<AppState>, headers: HeaderMap) -> Response {
+#[derive(Deserialize, Default)]
+struct DashQuery {
+    range: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct DailySnap {
+    date: String,
+    sales: i64,
+    views: i64,
+    favs: i64,
+    active: i64,
+}
+
+fn load_daily_snaps() -> Vec<DailySnap> {
+    let p = PathBuf::from("/data/daily_stats.json");
+    if let Ok(raw) = fs::read_to_string(&p) {
+        if let Ok(v) = serde_json::from_str::<Vec<DailySnap>>(&raw) {
+            return v;
+        }
+    }
+    Vec::new()
+}
+
+fn record_daily_snap(sales: i64, views: i64, favs: i64, active: i64) -> Vec<DailySnap> {
+    let tz = FixedOffset::east_opt(7 * 3600).unwrap();
+    let today = Utc::now().with_timezone(&tz).format("%Y-%m-%d").to_string();
+    let mut snaps = load_daily_snaps();
+    if let Some(last) = snaps.iter_mut().find(|s| s.date == today) {
+        last.sales = sales;
+        last.views = views;
+        last.favs = favs;
+        last.active = active;
+    } else {
+        snaps.push(DailySnap { date: today, sales, views, favs, active });
+        if snaps.len() > 180 {
+            let drain = snaps.len() - 180;
+            snaps.drain(0..drain);
+        }
+    }
+    let _ = fs::create_dir_all("/data");
+    if let Ok(s) = serde_json::to_string_pretty(&snaps) {
+        let _ = fs::write("/data/daily_stats.json", s);
+    }
+    snaps
+}
+
+async fn api_dashboard(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<DashQuery>,
+) -> Response {
     if let Err(e) = check_pin(&headers, &state) {
         return e.into_response();
     }
@@ -348,6 +399,28 @@ async fn api_dashboard(State(state): State<AppState>, headers: HeaderMap) -> Res
         .collect();
 
     let alerts = state.alerts.read().await.clone();
+    let active_cnt = sh["listing_active_count"].as_i64().unwrap_or(listings.len() as i64);
+    let snaps = record_daily_snap(total_sales, total_views, total_favs, active_cnt);
+    let range = q.range.as_deref().unwrap_or("all");
+    let lookback_days: usize = match range {
+        "today" => 1,
+        "7d" => 7,
+        "30d" => 30,
+        _ => 0,
+    };
+    let (sales_delta, views_delta, favs_delta) = if lookback_days > 0 && snaps.len() > 1 {
+        let base_idx = snaps.len().saturating_sub(lookback_days + 1);
+        let base = &snaps[base_idx];
+        (
+            (total_sales - base.sales).max(0),
+            (total_views - base.views).max(0),
+            (total_favs - base.favs).max(0),
+        )
+    } else {
+        (0, 0, 0)
+    };
+    let p_net_usd = ((sales_delta as f64) * med_price * 0.30 * 100.0).round() / 100.0;
+    let p_net_thb = (p_net_usd * 34.0).round();
 
     Json(json!({
         "ok": true,
@@ -355,13 +428,22 @@ async fn api_dashboard(State(state): State<AppState>, headers: HeaderMap) -> Res
             "name": sh["shop_name"].as_str().unwrap_or("StudioJCozy"),
             "url": sh["url"].as_str().unwrap_or("https://www.etsy.com/shop/StudioJCozy"),
             "sales": total_sales,
-            "active_listings": sh["listing_active_count"].as_i64().unwrap_or(listings.len() as i64),
+            "active_listings": active_cnt,
             "total_views": total_views,
             "total_favs": total_favs,
             "rating": sh["review_average"].as_f64().unwrap_or(5.0),
             "review_count": sh["review_count"].as_i64().unwrap_or(0),
             "est_net_usd": est_net_usd,
             "est_net_thb": est_net_thb
+        },
+        "period": {
+            "range": range,
+            "sales_delta": sales_delta,
+            "views_delta": views_delta,
+            "favs_delta": favs_delta,
+            "est_net_usd": p_net_usd,
+            "est_net_thb": p_net_thb,
+            "days_tracked": snaps.len()
         },
         "top_listings": top_listings,
         "reviews": clean_reviews,
