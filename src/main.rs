@@ -32,9 +32,11 @@ struct AppState {
     ntfy_topic: String,
     gas_bridge_url: String,
     gas_bridge_secret: String,
+    etsy_receipts_url: String,
     local_cfg_path: Option<PathBuf>,
     alerts: Arc<RwLock<Vec<AlertItem>>>,
     watcher_state: Arc<RwLock<WatcherState>>,
+    receipts_cache: Arc<RwLock<(i64, Value)>>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -241,6 +243,7 @@ async fn api_health(State(state): State<AppState>) -> Json<Value> {
         "service": "StudioJCozy Command Center (Rust Cloud)",
         "shop_id": state.etsy_shop_id,
         "gas_bridge_connected": !state.gas_bridge_url.is_empty(),
+        "receipts_gateway_connected": !state.etsy_receipts_url.is_empty(),
         "ntfy_enabled": !state.ntfy_topic.is_empty(),
         "last_checked": ws.last_checked,
         "time_bkk": bkk_now_str()
@@ -302,6 +305,51 @@ fn record_daily_snap(sales: i64, views: i64, favs: i64, active: i64) -> Vec<Dail
         let _ = fs::write("/data/daily_stats.json", s);
     }
     snaps
+}
+
+async fn fetch_real_receipts_cached(state: &AppState) -> Value {
+    if state.etsy_receipts_url.is_empty() {
+        return json!({"ok": false, "reason": "not_configured"});
+    }
+    let now = Utc::now().timestamp();
+    {
+        let guard = state.receipts_cache.read().await;
+        if now - guard.0 < 300 && guard.1["ok"].as_bool() == Some(true) {
+            return guard.1.clone();
+        }
+    }
+    let payload = json!({
+        "secret": state.gas_bridge_secret,
+        "action": "get_receipts"
+    });
+    match state
+        .http
+        .post(&state.etsy_receipts_url)
+        .json(&payload)
+        .timeout(Duration::from_secs(25))
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let txt = resp.text().await.unwrap_or_default();
+            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
+                if v["ok"].as_bool() == Some(true) {
+                    let mut guard = state.receipts_cache.write().await;
+                    *guard = (now, v.clone());
+                    return v;
+                }
+                return v;
+            }
+            json!({"ok": false, "error": "Invalid JSON from receipts gateway"})
+        }
+        Err(e) => {
+            let guard = state.receipts_cache.read().await;
+            if guard.1["ok"].as_bool() == Some(true) {
+                return guard.1.clone();
+            }
+            json!({"ok": false, "error": format!("Receipts network error: {}", e)})
+        }
+    }
 }
 
 async fn api_dashboard(
@@ -421,9 +469,11 @@ async fn api_dashboard(
     };
     let p_net_usd = ((sales_delta as f64) * med_price * 0.30 * 100.0).round() / 100.0;
     let p_net_thb = (p_net_usd * 34.0).round();
+    let receipts = fetch_real_receipts_cached(&state).await;
 
     Json(json!({
         "ok": true,
+        "receipts": receipts,
         "shop": {
             "name": sh["shop_name"].as_str().unwrap_or("StudioJCozy"),
             "url": sh["url"].as_str().unwrap_or("https://www.etsy.com/shop/StudioJCozy"),
@@ -811,6 +861,7 @@ async fn api_test_notify(State(state): State<AppState>, headers: HeaderMap) -> R
 async fn main() {
     let (api_key, client_id, shop_id, app_pin, ntfy_topic, gas_url, gas_secret, local_cfg) =
         load_config_from_env_or_local();
+    let etsy_receipts_url = env::var("ETSY_RECEIPTS_URL").unwrap_or_default();
 
     let state = AppState {
         http: Client::builder()
@@ -824,9 +875,11 @@ async fn main() {
         ntfy_topic,
         gas_bridge_url: gas_url,
         gas_bridge_secret: gas_secret,
+        etsy_receipts_url,
         local_cfg_path: local_cfg,
         alerts: Arc::new(RwLock::new(Vec::new())),
         watcher_state: Arc::new(RwLock::new(WatcherState::default())),
+        receipts_cache: Arc::new(RwLock::new((0, json!({"ok": false})))),
     };
 
     // Start 24/7 background Etsy Order & Review watcher

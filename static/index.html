@@ -67,11 +67,19 @@
 
     <div id="dash-kpis" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
       <div class="card p-3.5"><div id="lbl-sales" class="text-[11px] text-gray-500">ยอดขาย (ทั้งหมด)</div><div id="k-sales" class="text-2xl font-bold text-pink-600">—</div><div id="k-sales-sub" class="text-[10px] text-gray-400"></div></div>
-      <div class="card p-3.5"><div class="text-[11px] text-gray-500">ประมาณการรายได้*</div><div id="k-rev" class="text-2xl font-bold text-emerald-600">—</div><div id="k-rev-usd" class="text-[10px] text-gray-400"></div></div>
+      <div class="card p-3.5"><div id="lbl-rev" class="text-[11px] text-gray-500">รายได้จริง (ใบเสร็จ)</div><div id="k-rev" class="text-2xl font-bold text-emerald-600">—</div><div id="k-rev-usd" class="text-[10px] text-gray-400"></div></div>
       <div class="card p-3.5"><div id="lbl-views" class="text-[11px] text-gray-500">วิวสะสม / หัวใจ</div><div id="k-views" class="text-xl font-bold text-gray-800">—</div><div id="k-favs" class="text-[11px] text-pink-500 font-semibold"></div></div>
       <div class="card p-3.5"><div class="text-[11px] text-gray-500">Active / เรตติ้ง</div><div id="k-act" class="text-xl font-bold text-teal-600">—</div><div id="k-rat" class="text-[11px] text-amber-500 font-bold"></div></div>
     </div>
-    <p class="text-[10px] text-gray-400 px-1">*ประมาณการรายได้คำนวณจากยอดขาย × ราคากลางหลังลด 70% (ยังไม่หักค่าธรรมเนียม Etsy) • ยอดรายวัน/7วัน/30วัน เก็บ Snapshot อัตโนมัติทุกชั่วโมงบน Oracle Cloud</p>
+    <p id="dash-footnote" class="text-[10px] text-gray-400 px-1">กำลังซิงค์ยอดขายจริงจากใบเสร็จ Etsy...</p>
+
+    <div class="card p-4" id="orders-card">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="brand text-sm font-bold text-gray-800">🧾 ออเดอร์จริงล่าสุด (ใบเสร็จ Etsy)</h2>
+        <span id="orders-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">REAL API</span>
+      </div>
+      <div id="dash-orders" class="space-y-2 text-xs text-gray-500">กำลังโหลด...</div>
+    </div>
 
     <div class="card p-4">
       <h2 class="brand text-sm font-bold text-gray-800 mb-2">🔔 แจ้งเตือนล่าสุด (ออเดอร์ / รีวิว / QC)</h2>
@@ -235,18 +243,54 @@ async function loadDashboard() {
     if (!d.ok) return;
     const s = d.shop;
     const p = d.period || {};
+    const rec = d.receipts || {};
     const labels = { today: 'วันนี้', '7d': '7 วันล่าสุด', '30d': '30 วันล่าสุด', all: 'ทั้งหมด' };
     document.getElementById('lbl-sales').textContent = `ยอดขาย (${labels[curRange] || 'ทั้งหมด'})`;
     document.getElementById('lbl-views').textContent = curRange === 'all' ? 'วิวสะสม / หัวใจ' : `วิวเพิ่ม (${labels[curRange]})`;
-    const dispSales = curRange === 'all' ? s.sales : (p.sales_delta ?? 0);
+
+    if (rec.ok && rec.buckets && rec.buckets[curRange]) {
+      const b = rec.buckets[curRange];
+      const allB = rec.buckets.all || b;
+      document.getElementById('k-sales').textContent = b.orders.toLocaleString() + ' ออเดอร์';
+      document.getElementById('k-sales-sub').textContent = `${b.items} ชิ้น · สะสม ${allB.orders} ออเดอร์`;
+      document.getElementById('lbl-rev').textContent = `รายได้จริง (${labels[curRange] || 'ทั้งหมด'})`;
+      document.getElementById('k-rev').textContent = '฿' + Math.round(b.thb).toLocaleString();
+      document.getElementById('k-rev-usd').textContent = '$' + Number(b.usd).toFixed(2) + ' (ใบเสร็จจริง)';
+      document.getElementById('dash-footnote').textContent = '✅ ยอดออเดอร์และรายได้จริง 100% จากใบเสร็จ Etsy (ซิงค์อัตโนมัติทุก 5 นาที · ปลอดภัยไม่ชน Auto-Publisher)';
+      document.getElementById('dash-footnote').className = 'text-[10px] text-emerald-700 font-medium px-1';
+      const orders = rec.recent_orders || [];
+      document.getElementById('dash-orders').innerHTML = orders.length
+        ? orders.map(o => {
+            const firstItem = (o.items && o.items[0]) ? o.items[0] : { title: 'Digital Download', qty: 1, listing_id: '' };
+            const more = (o.items && o.items.length > 1) ? ` (+${o.items.length - 1} รายการ)` : '';
+            const link = firstItem.listing_id ? `https://www.etsy.com/listing/${firstItem.listing_id}/` : '#';
+            return `<a href="${link}" target="_blank" class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100 hover:bg-emerald-50">
+              <div class="min-w-0">
+                <div class="font-bold text-gray-800 truncate">${firstItem.title}${more}</div>
+                <div class="text-[10px] text-gray-500 mt-0.5">🕒 ${o.date_bkk} (เวลาไทย) ${o.country ? '· 🌍 ' + o.country : ''}</div>
+              </div>
+              <div class="text-right whitespace-nowrap">
+                <div class="font-bold text-emerald-700">$${Number(o.amount_usd).toFixed(2)}</div>
+                <div class="text-[10px] text-gray-500">฿${Math.round(o.amount_thb).toLocaleString()}</div>
+              </div>
+            </a>`;
+          }).join('')
+        : '<div class="text-gray-400">ยังไม่มีใบเสร็จ</div>';
+    } else {
+      const dispSales = curRange === 'all' ? s.sales : (p.sales_delta ?? 0);
+      document.getElementById('k-sales').textContent = (curRange === 'all' ? '' : '+') + dispSales.toLocaleString();
+      document.getElementById('k-sales-sub').textContent = curRange === 'all' ? 'สะสมตั้งแต่เปิดร้าน' : `รวมทั้งร้าน ${s.sales} sales`;
+      document.getElementById('lbl-rev').textContent = 'ประมาณการรายได้*';
+      const dispUsd = curRange === 'all' ? s.est_net_usd : (p.est_net_usd ?? 0);
+      const dispThb = curRange === 'all' ? s.est_net_thb : (p.est_net_thb ?? 0);
+      document.getElementById('k-rev').textContent = '฿' + Math.round(dispThb).toLocaleString();
+      document.getElementById('k-rev-usd').textContent = '~$' + dispUsd.toFixed(2) + ' (ประมาณการ)';
+      document.getElementById('dash-footnote').textContent = '*ยังไม่เชื่อมต่อ Receipts Gateway — แสดงเป็นประมาณการชั่วคราว';
+      document.getElementById('dash-orders').innerHTML = '<div class="text-gray-400">รอเชื่อมต่อใบเสร็จ Etsy...</div>';
+    }
+
     const dispViews = curRange === 'all' ? s.total_views : (p.views_delta ?? 0);
     const dispFavs  = curRange === 'all' ? s.total_favs : (p.favs_delta ?? 0);
-    document.getElementById('k-sales').textContent = (curRange === 'all' ? '' : '+') + dispSales.toLocaleString();
-    document.getElementById('k-sales-sub').textContent = curRange === 'all' ? 'สะสมตั้งแต่เปิดร้าน' : `รวมทั้งร้าน ${s.sales} sales`;
-    const dispUsd = curRange === 'all' ? s.est_net_usd : (p.est_net_usd ?? 0);
-    const dispThb = curRange === 'all' ? s.est_net_thb : (p.est_net_thb ?? 0);
-    document.getElementById('k-rev').textContent = '฿' + Math.round(dispThb).toLocaleString();
-    document.getElementById('k-rev-usd').textContent = '~$' + dispUsd.toFixed(2) + ' (ประมาณการ)';
     document.getElementById('k-views').textContent = (curRange === 'all' ? '' : '+') + dispViews.toLocaleString();
     document.getElementById('k-favs').textContent = '❤️ ' + (curRange === 'all' ? '' : '+') + dispFavs.toLocaleString() + ' favs';
     document.getElementById('k-act').textContent = s.active_listings + ' ชิ้น';
