@@ -101,25 +101,34 @@ function handleInspectFolder(p) {
   const fid = String(p.folder_id || "").trim();
   if (!fid) return { ok: false, error: "Missing folder_id" };
   const folder = DriveApp.getFolderById(fid);
-  const files = folder.getFiles();
   const covers = [], zips = [], videos = [], docs = [];
-  while (files.hasNext()) {
-    const f = files.next();
-    const name = f.getName();
-    if (name.indexOf("_OLD_") === 0) continue;
-    const low = name.toLowerCase();
-    const rec = {
-      id: f.getId(),
-      name: name,
-      size_bytes: f.getSize(),
-      url: f.getUrl(),
-      thumb: "https://drive.google.com/thumbnail?id=" + f.getId() + "&sz=w600"
-    };
-    if (low.endsWith(".zip")) zips.push(rec);
-    else if (low.endsWith(".mp4")) videos.push(rec);
-    else if ((low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png")) && (low.indexOf("cover") >= 0 || /^\d{2}/.test(name))) covers.push(rec);
-    else if (low.endsWith(".docx") || low.endsWith(".txt")) docs.push(rec);
+
+  function walkFolder(fld, depth) {
+    if (depth > 2) return;
+    const files = fld.getFiles();
+    while (files.hasNext()) {
+      const f = files.next();
+      const name = f.getName();
+      if (name.indexOf("_OLD_") === 0 || name.indexOf(".") === 0) continue;
+      const low = name.toLowerCase();
+      const rec = {
+        id: f.getId(),
+        name: name,
+        size_bytes: f.getSize(),
+        url: f.getUrl(),
+        thumb: "https://drive.google.com/thumbnail?id=" + f.getId() + "&sz=w600"
+      };
+      if (low.endsWith(".zip")) zips.push(rec);
+      else if (low.endsWith(".mp4")) videos.push(rec);
+      else if ((low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png")) && (low.indexOf("cover") >= 0 || /^\d{2}/.test(name))) covers.push(rec);
+      else if (low.endsWith(".docx") || low.endsWith(".txt")) docs.push(rec);
+    }
+    const subs = fld.getFolders();
+    while (subs.hasNext()) {
+      walkFolder(subs.next(), depth + 1);
+    }
   }
+  walkFolder(folder, 0);
   covers.sort((a, b) => a.name.localeCompare(b.name));
   return { ok: true, job_id: p.job_id || "", folder_name: folder.getName(), covers: covers, zips: zips, videos: videos, docs: docs };
 }
