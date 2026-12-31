@@ -364,7 +364,7 @@ async function runShopScan() {
     if (!d.ok) { out.innerHTML = `<div class="card p-4 text-rose-600">${d.error}</div>`; return; }
     const s = d.shop;
     const header = `<div class="card p-3.5 bg-pink-50/70"><div class="font-bold text-pink-700">${s.name}</div><div class="text-[11px] text-gray-600">${s.sales.toLocaleString()} sales (${s.sales_per_day}/วัน) · ${s.active_listings} ชิ้น</div></div>`;
-    out.innerHTML = header + renderKwCards((d.golden_keywords || []).filter(r => r.comp <= 200));
+    out.innerHTML = header + renderKwCards((d.golden_keywords || []).filter(r => r.comp <= 200 && r.is_digital_gold !== false));
   } catch (e) {}
 }
 
@@ -380,18 +380,26 @@ async function runKwScan() {
 }
 
 function renderKwCards(rows) {
-  if (!rows.length) return '<div class="card p-4 text-center text-gray-400">ไม่พบคีย์เวิร์ดที่คู่แข่ง ≤ 200</div>';
-  return rows.map(r => `
-    <div class="card p-3.5 flex items-center justify-between gap-2">
+  if (!rows.length) return '<div class="card p-4 text-center text-gray-400">ไม่พบคีย์เวิร์ดดิจิทัลแท้ที่คู่แข่ง ≤ 200</div>';
+  return rows.map(r => {
+    const trap = r.is_digital_gold === false || r.tier === 'PHYSICAL_TRAP';
+    const digBadge = trap
+      ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold ml-1">⚠️ ของจริง/วิวต่ำ (${r.digital_ratio ?? 0}%)</span>`
+      : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold ml-1">📥 Digital ${r.digital_ratio ?? 100}%</span>`;
+    const btn = trap
+      ? `<span class="px-2.5 py-1.5 rounded-xl bg-gray-100 text-gray-400 text-[10px] font-bold whitespace-nowrap">🚫 ห้ามลงคิว</span>`
+      : `<button onclick='addKwToQueue(this, ${JSON.stringify(r).replace(/'/g,"&#39;")})' class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold whitespace-nowrap">➕ ส่งเข้าคิว</button>`;
+    return `
+    <div class="card p-3.5 flex items-center justify-between gap-2 ${trap ? 'opacity-70 border-rose-200' : ''}">
       <div>
-        <div class="font-bold text-gray-800 text-xs">${r.keyword}</div>
+        <div class="font-bold text-gray-800 text-xs">${r.keyword}${digBadge}</div>
         <div class="text-[11px] text-gray-500 mt-0.5">
-          <span class="font-bold text-emerald-600">Comp: ${r.comp}</span> · ❤️ ${r.max_fav} · 👁 ${r.max_views.toLocaleString()} · $${r.med_price.toFixed(2)}
+          <span class="font-bold ${trap ? 'text-rose-600' : 'text-emerald-600'}">Comp: ${r.comp}</span> · ❤️ ${r.max_fav} · 👁 ${r.max_views.toLocaleString()} · $${r.med_price.toFixed(2)}
         </div>
       </div>
-      <button onclick='addKwToQueue(this, ${JSON.stringify(r).replace(/'/g,"&#39;")})'
-              class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold whitespace-nowrap">➕ ส่งเข้าคิว</button>
-    </div>`).join('');
+      ${btn}
+    </div>`;
+  }).join('');
 }
 
 async function addKwToQueue(btn, r) {

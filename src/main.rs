@@ -547,9 +547,20 @@ async fn scan_one_keyword(state: &AppState, kw: &str) -> Option<Value> {
         .ok()?;
     let comp = d["count"].as_i64().unwrap_or(0);
     let res = d["results"].as_array().cloned().unwrap_or_default();
-    let max_fav = res.iter().map(|x| x["num_favorers"].as_i64().unwrap_or(0)).max().unwrap_or(0);
-    let max_views = res.iter().map(|x| x["views"].as_i64().unwrap_or(0)).max().unwrap_or(0);
-    let mut prices: Vec<f64> = res
+    let sample_count = res.len() as i64;
+    let digs: Vec<&Value> = res
+        .iter()
+        .filter(|x| x["listing_type"].as_str() == Some("download"))
+        .collect();
+    let digital_count = digs.len() as i64;
+    let digital_ratio = if sample_count > 0 {
+        ((digital_count as f64 / sample_count as f64) * 100.0).round() as i64
+    } else {
+        0
+    };
+    let max_fav = digs.iter().map(|x| x["num_favorers"].as_i64().unwrap_or(0)).max().unwrap_or(0);
+    let max_views = digs.iter().map(|x| x["views"].as_i64().unwrap_or(0)).max().unwrap_or(0);
+    let mut prices: Vec<f64> = digs
         .iter()
         .filter_map(|x| {
             let a = x["price"]["amount"].as_f64()?;
@@ -559,13 +570,22 @@ async fn scan_one_keyword(state: &AppState, kw: &str) -> Option<Value> {
         .collect();
     prices.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let med_price = if prices.is_empty() { 0.0 } else { prices[prices.len() / 2] };
-    let (score, tier) = score_keyword(comp, max_fav, max_views, med_price);
+    let is_digital_gold = digital_ratio >= 60 && max_views >= 300 && max_fav >= 15;
+    let (score, tier) = if !is_digital_gold {
+        (0, "PHYSICAL_TRAP")
+    } else {
+        score_keyword(comp, max_fav, max_views, med_price)
+    };
     Some(json!({
         "keyword": kw.trim(),
         "comp": comp,
         "max_fav": max_fav,
         "max_views": max_views,
         "med_price": med_price,
+        "digital_ratio": digital_ratio,
+        "digital_count": digital_count,
+        "sample_count": sample_count,
+        "is_digital_gold": is_digital_gold,
         "score": score,
         "tier": tier
     }))
