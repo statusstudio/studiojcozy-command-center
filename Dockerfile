@@ -1,5 +1,5 @@
 # Multi-stage ultra-lightweight Rust Cloud Dockerfile (~25MB image, ~20MB RAM!)
-FROM rust:1.85-slim AS builder
+FROM rust:slim AS builder
 WORKDIR /app
 COPY Cargo.toml ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release && rm -rf src
