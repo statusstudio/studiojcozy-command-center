@@ -433,7 +433,35 @@ async function runShopScan() {
       ? `<div class="card p-3.5 space-y-1.5"><div class="text-xs font-bold text-gray-700">🏆 สินค้าเด่นของร้าน ${s.name} (Top ${topL.length})</div>` +
         topL.map((x, i) => `<a href="${x.url}" target="_blank" class="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-pink-50 hover:bg-pink-50/60"><span class="truncate"><b class="text-pink-600">#${i+1}</b> ${x.title}</span><span class="whitespace-nowrap font-semibold text-gray-700">$${Number(x.price).toFixed(2)} · ${x.views}👁 · ${x.favs}❤️</span></a>`).join('') + `</div>`
       : '';
-    const header = `<div class="card p-3.5 bg-pink-50/70"><div class="font-bold text-pink-700"><a href="${s.url}" target="_blank" class="underline">${s.name} ↗</a></div><div class="text-[11px] text-gray-600">${s.sales.toLocaleString()} sales (${s.sales_per_day}/วัน) · ${s.active_listings} ชิ้น</div></div>`;
+    const header = `<div class="card p-3.5 bg-pink-50/70 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="font-bold text-sm text-pink-700"><a href="${s.url}" target="_blank" class="underline">${s.name} ↗</a></div>
+        <span class="text-[11px] px-2 py-0.5 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold">อายุ ${s.age_months ?? '?'} เดือน · ${s.active_listings} ชิ้น</span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+        <div class="bg-white rounded-xl p-2 border border-pink-100">
+          <div class="text-[10px] text-gray-400">ยอดขายรวม</div>
+          <div class="font-bold text-pink-600 text-sm">${s.sales.toLocaleString()}</div>
+          <div class="text-[10px] text-gray-500">${s.sales_per_day}/วัน</div>
+        </div>
+        <div class="bg-white rounded-xl p-2 border border-pink-100">
+          <div class="text-[10px] text-gray-400">ราคากลาง</div>
+          <div class="font-bold text-gray-800 text-sm">$${Number(s.med_price || 0).toFixed(2)}</div>
+          <div class="text-[10px] text-gray-500">${Math.round(s.sales_per_month || 0).toLocaleString()} ชิ้น/ด.</div>
+        </div>
+        <div class="bg-white rounded-xl p-2 border border-emerald-100">
+          <div class="text-[10px] text-gray-400">💰 ประมาณการ/เดือน</div>
+          <div class="font-bold text-emerald-600 text-sm">฿${Math.round(s.est_month_thb || 0).toLocaleString()}</div>
+          <div class="text-[10px] text-gray-500">~$${Math.round(s.est_month_usd || 0).toLocaleString()}/ด.</div>
+        </div>
+        <div class="bg-white rounded-xl p-2 border border-amber-100">
+          <div class="text-[10px] text-gray-400">🏦 รวมตั้งแต่เปิดร้าน</div>
+          <div class="font-bold text-amber-600 text-sm">฿${Math.round(s.est_total_thb || 0).toLocaleString()}</div>
+          <div class="text-[10px] text-gray-500">~$${Math.round(s.est_total_usd || 0).toLocaleString()}</div>
+        </div>
+      </div>
+      <div class="text-[10px] text-gray-400">*ประมาณการจาก ยอดขาย × ราคากลาง × 60% (เผื่อส่วนลดโปร Etsy เฉลี่ย 40% • ยังไม่หักค่าธรรมเนียม)</div>
+    </div>`;
     const allKw = (d.golden_keywords || []).filter(r => r.is_digital_gold !== false);
     const lowComp = allKw.filter(r => r.comp <= 200);
     const showKw = lowComp.length ? lowComp : allKw;

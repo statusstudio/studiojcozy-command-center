@@ -768,6 +768,24 @@ async fn api_analyze_shop(
         })
         .collect();
 
+    let mut all_prices: Vec<f64> = listings
+        .iter()
+        .filter_map(|x| {
+            let amt = x["price"]["amount"].as_f64()?;
+            let div = x["price"]["divisor"].as_f64()?;
+            if div > 0.0 { Some(((amt / div) * 100.0).round() / 100.0) } else { None }
+        })
+        .collect();
+    all_prices.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let med_price = if all_prices.is_empty() { 4.99 } else { all_prices[all_prices.len() / 2] };
+    let age_months = ((age_days as f64 / 30.44) * 10.0).round() / 10.0;
+    let spm = ((sales as f64 / (age_days as f64 / 30.44).max(0.1)) * 10.0).round() / 10.0;
+    // Realistic Etsy revenue estimate (60% of list price to account for typical 40% promo discounts)
+    let est_total_usd = ((sales as f64) * med_price * 0.60 * 100.0).round() / 100.0;
+    let est_total_thb = (est_total_usd * 34.0).round();
+    let est_month_usd = (spm * med_price * 0.60 * 100.0).round() / 100.0;
+    let est_month_thb = (est_month_usd * 34.0).round();
+
     Json(json!({
         "ok": true,
         "top_listings": top_listings,
@@ -775,8 +793,15 @@ async fn api_analyze_shop(
             "name": sh["shop_name"],
             "url": sh["url"],
             "age_days": age_days,
+            "age_months": age_months,
             "sales": sales,
             "sales_per_day": spd,
+            "sales_per_month": spm,
+            "med_price": med_price,
+            "est_month_usd": est_month_usd,
+            "est_month_thb": est_month_thb,
+            "est_total_usd": est_total_usd,
+            "est_total_thb": est_total_thb,
             "active_listings": sh["listing_active_count"],
             "rating": sh["review_average"],
             "review_count": sh["review_count"]
