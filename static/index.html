@@ -120,6 +120,37 @@
 
   <!-- TAB 3: KEYWORD HUNTER -->
   <section id="tab-kw" class="hidden space-y-3">
+    <div class="card p-4 space-y-2.5 border-2 border-pink-200/80">
+      <h2 class="brand text-sm font-bold text-gray-800">🚀 หาร้านใหม่ขายดีตามหมวดหมู่ Etsy (Top 5)</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <select id="cat-sel" class="sm:col-span-2 text-xs px-3 py-2.5 rounded-xl border border-pink-200 bg-white outline-none focus:border-pink-500">
+          <option value="art_coloring">🎨 Art, Swatch Charts &amp; Coloring</option>
+          <option value="spreadsheets">📊 Business &amp; Finance Spreadsheets</option>
+          <option value="planners">📅 Planners, Journals &amp; Trackers</option>
+          <option value="weddings">💍 Weddings &amp; Invitations</option>
+          <option value="paper_party">🎉 Paper &amp; Party Supplies</option>
+          <option value="craft_svg">✂️ Craft Supplies, SVG &amp; Cricut</option>
+          <option value="home_living">🏡 Home &amp; Living Printables</option>
+          <option value="kids_baby">👶 Kids, Baby &amp; Education</option>
+          <option value="pet_supplies">🐾 Pet Supplies Printables</option>
+          <option value="books_study">📚 Books, Reading &amp; Study</option>
+          <option value="electronics">💻 Electronics, Wallpapers &amp; Notion</option>
+          <option value="clothing_patterns">👗 Clothing, Sewing &amp; Crochet PDF</option>
+          <option value="toys_games">🎲 Toys, Games &amp; Trivia</option>
+          <option value="bath_beauty">💄 Bath, Beauty &amp; Salon Business</option>
+          <option value="jewelry_beads">💎 Jewelry &amp; Beading Patterns</option>
+        </select>
+        <select id="age-sel" class="text-xs px-3 py-2.5 rounded-xl border border-pink-200 bg-white outline-none">
+          <option value="6">อายุร้าน ≤ 6 เดือน</option>
+          <option value="12">อายุร้าน ≤ 12 เดือน</option>
+          <option value="24" selected>อายุร้าน ≤ 24 เดือน</option>
+          <option value="36">อายุร้าน ≤ 36 เดือน</option>
+        </select>
+      </div>
+      <button onclick="runDiscoverShops()" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-pink-600 to-rose-500 text-white text-xs font-bold shadow-sm">🔥 ค้นหา 5 ร้านใหม่ขายดี (Digital Only)</button>
+      <div id="discover-out" class="space-y-2"></div>
+    </div>
+
     <div class="card p-4 space-y-2.5">
       <h2 class="brand text-sm font-bold text-gray-800">🔍 ขุดคีย์เวิร์ดทองคำจาก URL ร้านคู่แข่ง</h2>
       <div class="flex gap-2">
@@ -350,6 +381,40 @@ function renderQueue() {
       ${j.notes ? `<div class="text-[10px] text-gray-400 mt-1 line-clamp-2">${j.notes}</div>` : ''}
     </div>`;
   }).join('');
+}
+
+async function runDiscoverShops() {
+  const category = document.getElementById('cat-sel').value;
+  const max_age_months = Number(document.getElementById('age-sel').value || 24);
+  const out = document.getElementById('discover-out');
+  out.innerHTML = '<div class="p-3 text-center text-pink-600 text-xs font-semibold">🔍 กำลังสแกนร้านเปิดใหม่ขายดีในหมวดนี้ (~10–15 วิ)...</div>';
+  try {
+    const d = await api('/api/discover_shops', {
+      method: 'POST',
+      body: JSON.stringify({ category, max_age_months })
+    });
+    if (!d.ok) { out.innerHTML = `<div class="p-3 text-rose-600 text-xs">${d.error}</div>`; return; }
+    const shops = d.shops || [];
+    if (!shops.length) {
+      out.innerHTML = '<div class="p-3 text-center text-gray-400 text-xs">ไม่พบร้านเปิดใหม่ในช่วงอายุดังกล่าว — ลองขยายอายุร้านเป็น 24 หรือ 36 เดือนครับ</div>';
+      return;
+    }
+    out.innerHTML = shops.map((s, idx) => `
+      <div class="p-3 rounded-xl bg-pink-50/70 border border-pink-100 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="font-bold text-xs text-pink-700 truncate">
+            #${idx + 1} <a href="${s.url}" target="_blank" class="underline">${s.name}</a>
+            <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">🔥 ${s.sales_per_day}/วัน</span>
+          </div>
+          <div class="text-[11px] text-gray-600 mt-0.5">
+            อายุ <b>${s.age_months} ด.</b> · <b>${s.sales.toLocaleString()}</b> sales · ${s.active_listings} ชิ้น · ★${s.rating} (${s.review_count})
+          </div>
+        </div>
+        <button onclick="quickShop('${s.name}')" class="px-3 py-1.5 rounded-xl bg-pink-600 text-white text-[11px] font-bold whitespace-nowrap">⚡ REA ร้านนี้</button>
+      </div>`).join('');
+  } catch (e) {
+    out.innerHTML = `<div class="p-3 text-rose-600 text-xs">${e.message}</div>`;
+  }
 }
 
 function quickShop(name) { document.getElementById('shop-in').value = name; runShopScan(); }

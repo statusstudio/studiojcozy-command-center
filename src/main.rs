@@ -876,6 +876,121 @@ async fn api_qc_reject(
     }
 }
 
+#[derive(Deserialize)]
+struct DiscoverReq {
+    category: String,
+    #[serde(default = "default_max_age")]
+    max_age_months: f64,
+}
+fn default_max_age() -> f64 { 24.0 }
+
+fn category_seed_queries(cat: &str) -> Vec<&'static str> {
+    match cat {
+        "art_coloring" => vec!["swatch chart printable", "cozy coloring printable", "alcohol marker guide"],
+        "spreadsheets" => vec!["budget spreadsheet google sheets", "small business bookkeeping spreadsheet", "excel tracker template"],
+        "planners" => vec!["digital planner printable", "bullet journal bundle printable", "habit tracker pdf"],
+        "weddings" => vec!["wedding invitation template", "wedding budget spreadsheet", "wedding welcome sign printable"],
+        "paper_party" => vec!["birthday invitation printable", "baby shower games printable", "party favor tag printable"],
+        "craft_svg" => vec!["svg bundle cricut", "png sublimation design", "embroidery pattern pdf"],
+        "home_living" => vec!["printable wall art", "cleaning checklist printable", "meal planner printable"],
+        "kids_baby" => vec!["kids activity printable", "flashcards printable pdf", "chore chart printable"],
+        "pet_supplies" => vec!["dog care planner printable", "pet tracker printable", "custom pet portrait digital"],
+        "books_study" => vec!["reading journal printable", "study planner printable", "book tracker pdf"],
+        "electronics" => vec!["notion template aesthetic", "ipad wallpaper aesthetic", "app icons aesthetic"],
+        "clothing_patterns" => vec!["sewing pattern pdf", "crochet pattern pdf", "tshirt png design"],
+        "toys_games" => vec!["printable trivia game", "bingo game printable", "escape room printable"],
+        "bath_beauty" => vec!["salon bookkeeping spreadsheet", "beauty price list template", "skincare tracker printable"],
+        "jewelry_beads" => vec!["miyuki bead pattern", "beading loom pattern pdf", "jewelry inventory spreadsheet"],
+        _ => vec!["printable pdf digital download", "google sheets template", "swatch chart printable"],
+    }
+}
+
+async fn api_discover_shops(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<DiscoverReq>,
+) -> Response {
+    if let Err(e) = check_pin(&headers, &state) {
+        return e.into_response();
+    }
+    let queries = category_seed_queries(req.category.trim());
+    let mut shop_ids: Vec<i64> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+
+    for q in queries {
+        let enc = urlencoding::encode(q);
+        if let Ok(d) = etsy_public_get(
+            &state,
+            &format!("/listings/active?keywords={}&limit=35&sort_on=score", enc),
+        )
+        .await
+        {
+            if let Some(arr) = d["results"].as_array() {
+                for x in arr {
+                    if x["listing_type"].as_str() != Some("download") {
+                        continue;
+                    }
+                    if let Some(sid) = x["shop_id"].as_i64() {
+                        if sid != 58822269 && seen.insert(sid) {
+                            shop_ids.push(sid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let now_ts = Utc::now().timestamp();
+    let max_days = (req.max_age_months.max(1.0) * 30.44).round() as i64;
+    let mut found: Vec<Value> = Vec::new();
+
+    for sid in shop_ids.into_iter().take(40) {
+        if let Ok(sh) = etsy_public_get(&state, &format!("/shops/{}", sid)).await {
+            let c_ts = sh["create_date"].as_i64().unwrap_or(0);
+            if c_ts <= 0 {
+                continue;
+            }
+            let days = ((now_ts - c_ts) / 86400).max(1);
+            let sales = sh["transaction_sold_count"].as_i64().unwrap_or(0);
+            let active = sh["listing_active_count"].as_i64().unwrap_or(0);
+            if days <= max_days && sales >= 15 && active > 0 {
+                let months = ((days as f64 / 30.44) * 10.0).round() / 10.0;
+                let spd = ((sales as f64 / days as f64) * 100.0).round() / 100.0;
+                let spm = (sales as f64 / (days as f64 / 30.44)).round() as i64;
+                found.push(json!({
+                    "shop_id": sid,
+                    "name": sh["shop_name"].as_str().unwrap_or(""),
+                    "url": sh["url"].as_str().unwrap_or(""),
+                    "title": sh["title"].as_str().unwrap_or(""),
+                    "age_months": months,
+                    "age_days": days,
+                    "sales": sales,
+                    "sales_per_day": spd,
+                    "sales_per_month": spm,
+                    "active_listings": active,
+                    "rating": ((sh["review_average"].as_f64().unwrap_or(0.0)) * 100.0).round() / 100.0,
+                    "review_count": sh["review_count"].as_i64().unwrap_or(0)
+                }));
+            }
+        }
+    }
+
+    found.sort_by(|a, b| {
+        let sa = a["sales_per_day"].as_f64().unwrap_or(0.0);
+        let sb = b["sales_per_day"].as_f64().unwrap_or(0.0);
+        sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    found.truncate(5);
+
+    Json(json!({
+        "ok": true,
+        "category": req.category,
+        "max_age_months": req.max_age_months,
+        "shops": found
+    }))
+    .into_response()
+}
+
 async fn api_test_notify(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(e) = check_pin(&headers, &state) {
         return e.into_response();
@@ -926,6 +1041,7 @@ async fn main() {
         .route("/api/dashboard", get(api_dashboard))
         .route("/api/scan_keywords", post(api_scan_keywords))
         .route("/api/analyze_shop", post(api_analyze_shop))
+        .route("/api/discover_shops", post(api_discover_shops))
         .route("/api/queue", get(api_queue_list))
         .route("/api/queue/add", post(api_queue_add))
         .route("/api/qc/inspect", get(api_qc_inspect))
