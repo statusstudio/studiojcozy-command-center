@@ -428,8 +428,16 @@ async function runShopScan() {
     const d = await api('/api/analyze_shop', { method: 'POST', body: JSON.stringify({ shop, max_keywords: 12 }) });
     if (!d.ok) { out.innerHTML = `<div class="card p-4 text-rose-600">${d.error}</div>`; return; }
     const s = d.shop;
-    const header = `<div class="card p-3.5 bg-pink-50/70"><div class="font-bold text-pink-700">${s.name}</div><div class="text-[11px] text-gray-600">${s.sales.toLocaleString()} sales (${s.sales_per_day}/วัน) · ${s.active_listings} ชิ้น</div></div>`;
-    out.innerHTML = header + renderKwCards((d.golden_keywords || []).filter(r => r.comp <= 200 && r.is_digital_gold !== false));
+    const topL = d.top_listings || [];
+    const topHtml = topL.length
+      ? `<div class="card p-3.5 space-y-1.5"><div class="text-xs font-bold text-gray-700">🏆 สินค้าเด่นของร้าน ${s.name} (Top ${topL.length})</div>` +
+        topL.map((x, i) => `<a href="${x.url}" target="_blank" class="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-pink-50 hover:bg-pink-50/60"><span class="truncate"><b class="text-pink-600">#${i+1}</b> ${x.title}</span><span class="whitespace-nowrap font-semibold text-gray-700">$${Number(x.price).toFixed(2)} · ${x.views}👁 · ${x.favs}❤️</span></a>`).join('') + `</div>`
+      : '';
+    const header = `<div class="card p-3.5 bg-pink-50/70"><div class="font-bold text-pink-700"><a href="${s.url}" target="_blank" class="underline">${s.name} ↗</a></div><div class="text-[11px] text-gray-600">${s.sales.toLocaleString()} sales (${s.sales_per_day}/วัน) · ${s.active_listings} ชิ้น</div></div>`;
+    const allKw = (d.golden_keywords || []).filter(r => r.is_digital_gold !== false);
+    const lowComp = allKw.filter(r => r.comp <= 200);
+    const showKw = lowComp.length ? lowComp : allKw;
+    out.innerHTML = header + topHtml + renderKwCards(showKw);
   } catch (e) {}
 }
 

@@ -231,7 +231,11 @@ async fn background_order_review_watcher(state: AppState) {
 
 async fn serve_index() -> impl IntoResponse {
     match fs::read_to_string("static/index.html") {
-        Ok(html) => Html(html).into_response(),
+        Ok(html) => (
+            [("Cache-Control", "no-store, no-cache, must-revalidate")],
+            Html(html),
+        )
+            .into_response(),
         Err(_) => (StatusCode::NOT_FOUND, "static/index.html not found").into_response(),
     }
 }
@@ -704,7 +708,31 @@ async fn api_analyze_shop(
             }
         }
     }
-    cands.truncate(req.max_keywords.clamp(5, 20));
+    // Fallback for ANY Etsy category (Planners, Spreadsheets, Weddings, SVG, etc.): extract top recurring multi-word tags!
+    if cands.len() < 8 {
+        let mut tag_freq: HashMap<String, usize> = HashMap::new();
+        for item in listings.iter().take(30) {
+            if let Some(arr) = item["tags"].as_array() {
+                for t in arr {
+                    let s = t.as_str().unwrap_or("").trim().to_lowercase();
+                    if s.split_whitespace().count() >= 2 && s.len() >= 6 {
+                        *tag_freq.entry(s).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        let mut tf_vec: Vec<(String, usize)> = tag_freq.into_iter().collect();
+        tf_vec.sort_by(|a, b| b.1.cmp(&a.1));
+        for (tag, _) in tf_vec {
+            if seen.insert(tag.clone()) {
+                cands.push(tag);
+            }
+            if cands.len() >= req.max_keywords.clamp(8, 15) {
+                break;
+            }
+        }
+    }
+    cands.truncate(req.max_keywords.clamp(5, 15));
 
     let mut golden = Vec::new();
     for kw in cands {
@@ -715,12 +743,34 @@ async fn api_analyze_shop(
         }
     }
     golden.sort_by(|a, b| {
-        b["score"].as_i64().unwrap_or(0).cmp(&a["score"].as_i64().unwrap_or(0))
-            .then_with(|| a["comp"].as_i64().unwrap_or(999999).cmp(&b["comp"].as_i64().unwrap_or(999999)))
+        let ag = a["is_digital_gold"].as_bool().unwrap_or(false);
+        let bg = b["is_digital_gold"].as_bool().unwrap_or(false);
+        bg.cmp(&ag).then_with(|| {
+            let ad = a["dcr"].as_f64().unwrap_or(0.0);
+            let bd = b["dcr"].as_f64().unwrap_or(0.0);
+            bd.partial_cmp(&ad).unwrap_or(std::cmp::Ordering::Equal)
+        })
     });
+
+    let top_listings: Vec<Value> = listings
+        .iter()
+        .take(5)
+        .map(|x| {
+            let amt = x["price"]["amount"].as_f64().unwrap_or(0.0);
+            let div = x["price"]["divisor"].as_f64().unwrap_or(100.0).max(1.0);
+            json!({
+                "title": x["title"].as_str().unwrap_or(""),
+                "url": x["url"].as_str().unwrap_or(""),
+                "views": x["views"].as_i64().unwrap_or(0),
+                "favs": x["num_favorers"].as_i64().unwrap_or(0),
+                "price": ((amt / div) * 100.0).round() / 100.0
+            })
+        })
+        .collect();
 
     Json(json!({
         "ok": true,
+        "top_listings": top_listings,
         "shop": {
             "name": sh["shop_name"],
             "url": sh["url"],
