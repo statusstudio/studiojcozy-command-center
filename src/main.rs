@@ -21,6 +21,10 @@ use std::{
 };
 use tokio::sync::RwLock;
 use tower_http::{cors::CorsLayer, services::ServeDir};
+use web_push::{
+    ContentEncoding, HyperWebPushClient, SubscriptionInfo, VapidSignatureBuilder, WebPushClient,
+    WebPushMessageBuilder,
+};
 
 #[derive(Clone)]
 struct AppState {
@@ -33,10 +37,89 @@ struct AppState {
     gas_bridge_url: String,
     gas_bridge_secret: String,
     etsy_receipts_url: String,
+    vapid_public_key: String,
     local_cfg_path: Option<PathBuf>,
     alerts: Arc<RwLock<Vec<AlertItem>>>,
     watcher_state: Arc<RwLock<WatcherState>>,
     receipts_cache: Arc<RwLock<(i64, Value)>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct PushSubKeys {
+    p256dh: String,
+    auth: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct PushSub {
+    endpoint: String,
+    keys: PushSubKeys,
+}
+
+fn load_push_subs() -> Vec<PushSub> {
+    if let Ok(raw) = fs::read_to_string("/data/push_subs.json") {
+        if let Ok(v) = serde_json::from_str::<Vec<PushSub>>(&raw) {
+            return v;
+        }
+    }
+    Vec::new()
+}
+
+fn save_push_subs(subs: &[PushSub]) {
+    let _ = fs::create_dir_all("/data");
+    if let Ok(s) = serde_json::to_string_pretty(subs) {
+        let _ = fs::write("/data/push_subs.json", s);
+    }
+}
+
+async fn send_web_push_all(title: &str, body: &str) {
+    let pem_path = PathBuf::from("/data/vapid_private.pem");
+    if !pem_path.exists() {
+        return;
+    }
+    let pem_bytes = match fs::read(&pem_path) {
+        Ok(b) => b,
+        Err(_) => return,
+    };
+    let subs = load_push_subs();
+    if subs.is_empty() {
+        return;
+    }
+    let client = HyperWebPushClient::new();
+    let payload = json!({ "title": title, "body": body }).to_string();
+    let mut alive: Vec<PushSub> = Vec::new();
+
+    for sub in subs {
+        let info = SubscriptionInfo::new(&sub.endpoint, &sub.keys.p256dh, &sub.keys.auth);
+        let sig_res = VapidSignatureBuilder::from_pem(Cursor::new(&pem_bytes), &info)
+            .and_then(|mut b| {
+                b.add_claim("sub", "mailto:studiojcozy@thaid.online");
+                b.build()
+            });
+        let sig = match sig_res {
+            Ok(s) => s,
+            Err(_) => {
+                alive.push(sub);
+                continue;
+            }
+        };
+        let mut mb = WebPushMessageBuilder::new(&info);
+        mb.set_payload(ContentEncoding::Aes128Gcm, payload.as_bytes());
+        mb.set_vapid_signature(sig);
+        if let Ok(msg) = mb.build() {
+            match client.send(msg).await {
+                Ok(_) => alive.push(sub),
+                Err(web_push::WebPushError::EndpointNotValid)
+                | Err(web_push::WebPushError::EndpointNotFound) => {
+                    // drop dead subscription
+                }
+                Err(_) => alive.push(sub),
+            }
+        } else {
+            alive.push(sub);
+        }
+    }
+    save_push_subs(&alive);
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -175,6 +258,7 @@ async fn add_alert(state: &AppState, kind: &str, title: &str, body: &str, push: 
     }
     if push {
         push_ntfy(state, title, body, "high").await;
+        send_web_push_all(title, body).await;
     }
 }
 
@@ -201,14 +285,28 @@ async fn background_order_review_watcher(state: AppState) {
             if let Some(ps) = prev_sales {
                 if sales > ps {
                     let diff = sales - ps;
-                    add_alert(
-                        &state,
-                        "order",
-                        &format!("🎉 ออเดอร์ใหม่เข้า StudioJCozy (+{})!", diff),
-                        &format!("ยอดขายรวมขยับเป็น {} sales แล้วครับ!", sales),
-                        true,
-                    )
-                    .await;
+                    // Force fresh receipt fetch to include exact item title & real USD/THB!
+                    {
+                        let mut c = state.receipts_cache.write().await;
+                        c.0 = 0;
+                    }
+                    let rec = fetch_real_receipts_cached(&state).await;
+                    let (title, body) = if let Some(o) = rec["recent_orders"].as_array().and_then(|a| a.first()) {
+                        let usd = o["amount_usd"].as_f64().unwrap_or(0.0);
+                        let thb = o["amount_thb"].as_f64().unwrap_or(0.0).round() as i64;
+                        let ctry = o["country"].as_str().unwrap_or("");
+                        let item = o["items"].as_array().and_then(|a| a.first()).and_then(|x| x["title"].as_str()).unwrap_or("Digital Download");
+                        (
+                            format!("🎉 Cha-Ching! +${:.2} (฿{}) ออเดอร์ใหม่!", usd, thb),
+                            format!("{} {} · รวม {} sales", item, if ctry.is_empty() { "".to_string() } else { format!("({})", ctry) }, sales),
+                        )
+                    } else {
+                        (
+                            format!("🎉 Cha-Ching! ออเดอร์ใหม่ (+{})!", diff),
+                            format!("ยอดขายรวมขยับเป็น {} sales แล้วครับ!", sales),
+                        )
+                    };
+                    add_alert(&state, "order", &title, &body, true).await;
                 }
             }
             if let Some(pr) = prev_revs {
@@ -1066,6 +1164,76 @@ async fn api_discover_shops(
     .into_response()
 }
 
+async fn api_vapid_public_key(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(e) = check_pin(&headers, &state) {
+        return e.into_response();
+    }
+    Json(json!({
+        "ok": !state.vapid_public_key.is_empty(),
+        "public_key": state.vapid_public_key,
+        "subs_count": load_push_subs().len()
+    }))
+    .into_response()
+}
+
+async fn api_push_subscribe(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(sub): Json<PushSub>,
+) -> Response {
+    if let Err(e) = check_pin(&headers, &state) {
+        return e.into_response();
+    }
+    let mut subs = load_push_subs();
+    subs.retain(|s| s.endpoint != sub.endpoint);
+    subs.push(sub);
+    save_push_subs(&subs);
+    Json(json!({ "ok": true, "subs_count": subs.len() })).into_response()
+}
+
+#[derive(Deserialize)]
+struct ShopRevReq {
+    shop: String,
+}
+
+async fn api_shop_reviews(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ShopRevReq>,
+) -> Response {
+    if let Err(e) = check_pin(&headers, &state) {
+        return e.into_response();
+    }
+    let re_shop = Regex::new(r"(?i)etsy\.com/(?:[a-z]{2}/)?shop/([A-Za-z0-9_-]+)").unwrap();
+    let sname = if let Some(cap) = re_shop.captures(&req.shop) {
+        cap[1].to_string()
+    } else {
+        req.shop.trim().to_string()
+    };
+    let sdata = match etsy_public_get(&state, &format!("/shops?shop_name={}", urlencoding::encode(&sname))).await {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "error": e}))).into_response(),
+    };
+    let sid = match sdata["results"].as_array().and_then(|a| a.first()).and_then(|s| s["shop_id"].as_i64()) {
+        Some(id) => id,
+        None => return Json(json!({"ok": false, "error": "ไม่พบร้านค้านี้"})).into_response(),
+    };
+    let rdata = etsy_public_get(&state, &format!("/shops/{}/reviews?limit=60", sid)).await.unwrap_or(json!({}));
+    let all = rdata["results"].as_array().cloned().unwrap_or_default();
+    let mut pains: Vec<Value> = Vec::new();
+    for r in &all {
+        let rating = r["rating"].as_i64().unwrap_or(5);
+        let txt = r["review"].as_str().unwrap_or("").trim();
+        if rating <= 4 && !txt.is_empty() {
+            let ts = r["created_timestamp"].as_i64().unwrap_or(0);
+            let dt = DateTime::from_timestamp(ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+            pains.push(json!({ "rating": rating, "date": dt, "review": txt }));
+        }
+    }
+    pains.truncate(20);
+    Json(json!({ "ok": true, "shop": sname, "total_scanned": all.len(), "pains": pains })).into_response()
+}
+
 async fn api_test_notify(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(e) = check_pin(&headers, &state) {
         return e.into_response();
@@ -1073,12 +1241,12 @@ async fn api_test_notify(State(state): State<AppState>, headers: HeaderMap) -> R
     add_alert(
         &state,
         "system",
-        "🔔 ทดสอบแจ้งเตือน StudioJCozy",
-        "ระบบแจ้งเตือนออเดอร์และรีวิวบนมือถือ Android ทำงานปกติ 100% ครับ!",
+        "🎉 Cha-Ching! ทดสอบแจ้งเตือน StudioJCozy",
+        "ระบบแจ้งเตือนออเดอร์ + เสียง Cha-Ching ทำงานบนเครื่องนี้ 100% ครับ!",
         true,
     )
     .await;
-    Json(json!({"ok": true, "ntfy_enabled": !state.ntfy_topic.is_empty()})).into_response()
+    Json(json!({"ok": true, "web_push_subs": load_push_subs().len(), "ntfy_enabled": !state.ntfy_topic.is_empty()})).into_response()
 }
 
 #[tokio::main]
@@ -1086,6 +1254,7 @@ async fn main() {
     let (api_key, client_id, shop_id, app_pin, ntfy_topic, gas_url, gas_secret, local_cfg) =
         load_config_from_env_or_local();
     let etsy_receipts_url = env::var("ETSY_RECEIPTS_URL").unwrap_or_default();
+    let vapid_public_key = env::var("VAPID_PUBLIC_KEY").unwrap_or_default();
 
     let state = AppState {
         http: Client::builder()
@@ -1100,6 +1269,7 @@ async fn main() {
         gas_bridge_url: gas_url,
         gas_bridge_secret: gas_secret,
         etsy_receipts_url,
+        vapid_public_key,
         local_cfg_path: local_cfg,
         alerts: Arc::new(RwLock::new(Vec::new())),
         watcher_state: Arc::new(RwLock::new(WatcherState::default())),
@@ -1117,6 +1287,9 @@ async fn main() {
         .route("/api/scan_keywords", post(api_scan_keywords))
         .route("/api/analyze_shop", post(api_analyze_shop))
         .route("/api/discover_shops", post(api_discover_shops))
+        .route("/api/shop_reviews", post(api_shop_reviews))
+        .route("/api/push/vapid_public_key", get(api_vapid_public_key))
+        .route("/api/push/subscribe", post(api_push_subscribe))
         .route("/api/queue", get(api_queue_list))
         .route("/api/queue/add", post(api_queue_add))
         .route("/api/qc/inspect", get(api_qc_inspect))

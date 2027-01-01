@@ -44,9 +44,10 @@
         <p class="text-[11px] text-pink-100">Rust Cloud Command Center</p>
       </div>
     </div>
-    <div class="flex items-center gap-2">
-      <button onclick="testNotify()" class="text-xs px-2.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30">🔔 ทดสอบเตือน</button>
-      <button onclick="refreshActiveTab()" class="text-xs px-2.5 py-1.5 rounded-full bg-white text-pink-600 font-bold">↻ รีเฟรช</button>
+    <div class="flex items-center gap-1.5">
+      <button id="push-btn" onclick="enableWebPush()" class="text-[11px] px-2.5 py-1.5 rounded-full bg-amber-300 text-gray-900 font-bold hover:bg-amber-200">🔔 เปิดแจ้งเตือน</button>
+      <button onclick="testNotify()" class="text-[11px] px-2.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30">💰 Cha-Ching</button>
+      <button onclick="refreshActiveTab()" class="text-[11px] px-2.5 py-1.5 rounded-full bg-white text-pink-600 font-bold">↻</button>
     </div>
   </div>
 </header>
@@ -458,8 +459,12 @@ async function runShopScan() {
     const header = `<div class="card p-3.5 bg-pink-50/70 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <div class="font-bold text-sm text-pink-700"><a href="${s.url}" target="_blank" class="underline">${s.name} ↗</a></div>
-        <span class="text-[11px] px-2 py-0.5 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold">อายุ ${s.age_months ?? '?'} เดือน · ${s.active_listings} ชิ้น</span>
+        <div class="flex items-center gap-1.5">
+          <button onclick="loadShopPains('${s.name}')" class="text-[10px] px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-bold hover:bg-rose-200">💬 ดูจุดอ่อน (1★–4★)</button>
+          <span class="text-[11px] px-2 py-0.5 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold">${s.age_months ?? '?'} ด. · ${s.active_listings} ชิ้น</span>
+        </div>
       </div>
+      <div id="shop-pains-box" class="hidden space-y-1.5 pt-1"></div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
         <div class="bg-white rounded-xl p-2 border border-pink-100">
           <div class="text-[10px] text-gray-400">ยอดขายรวม</div>
@@ -614,9 +619,107 @@ async function rejectJob(jid) {
   } else alert(d.error || 'Error');
 }
 
+const chaChingAudio = new Audio('/static/chaching.wav');
+function playChaChing() {
+  try {
+    chaChingAudio.currentTime = 0;
+    chaChingAudio.play().catch(() => {});
+  } catch (_) {}
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (ev) => {
+    if (ev.data && ev.data.type === 'CHACHING') {
+      playChaChing();
+      loadDashboard();
+    }
+  });
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+  return outputArray;
+}
+
+async function checkPushState() {
+  const btn = document.getElementById('push-btn');
+  if (!btn || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      btn.textContent = '✅ แจ้งเตือนเปิดแล้ว';
+      btn.className = 'text-[11px] px-2.5 py-1.5 rounded-full bg-emerald-400 text-gray-900 font-bold';
+    }
+  } catch (_) {}
+}
+
+async function enableWebPush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    alert('เบราว์เซอร์นี้ไม่รองรับ Web Push (แนะนำเปิดผ่าน Chrome บน Android หรือกด Add to Home Screen ครับ)');
+    return;
+  }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      alert('กรุณากด "อนุญาต (Allow)" เพื่อให้แจ้งเตือนเด้งขึ้นหน้าจอครับ');
+      return;
+    }
+    const keyRes = await api('/api/push/vapid_public_key');
+    if (!keyRes.ok || !keyRes.public_key) {
+      alert('เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า VAPID Key');
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyRes.public_key)
+      });
+    }
+    const saved = await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify(sub.toJSON()) });
+    if (saved.ok) {
+      playChaChing();
+      checkPushState();
+      alert('🎉 เปิดแจ้งเตือนบนเครื่องนี้เรียบร้อยแล้ว! (ไม่ต้องลงแอพเสริม) กดปุ่ม 💰 Cha-Ching เพื่อทดสอบเด้งแจ้งเตือนได้เลยครับ!');
+    }
+  } catch (e) {
+    alert('เปิดแจ้งเตือนไม่สำเร็จ: ' + e.message);
+  }
+}
+
+async function loadShopPains(shopName) {
+  const box = document.getElementById('shop-pains-box');
+  if (!box) return;
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="text-[11px] text-rose-600">⏳ กำลังดึงรีวิว 1★–4★ (จุดอ่อนลูกค้า)...</div>';
+  try {
+    const d = await api('/api/shop_reviews', { method: 'POST', body: JSON.stringify({ shop: shopName }) });
+    if (!d.ok) { box.innerHTML = `<div class="text-[11px] text-rose-600">${d.error}</div>`; return; }
+    const pains = d.pains || [];
+    if (!pains.length) {
+      box.innerHTML = `<div class="p-2 rounded-xl bg-white text-[11px] text-emerald-700 border border-emerald-100">✅ สแกน ${d.total_scanned} รีวิวล่าสุด ไม่พบรีวิว 1★–4★ ที่มีข้อความติเลย (ร้านนี้ลูกค้าชอบมาก!)</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="text-[11px] font-bold text-rose-700">💬 จุดอ่อนจากรีวิวลูกค้าจริง (${pains.length} รายการ จาก ${d.total_scanned} รีวิวล่าสุด):</div>` +
+      pains.map(r => `<div class="p-2 rounded-xl bg-white border border-rose-100 text-[11px]"><span class="font-bold text-rose-600">${'★'.repeat(r.rating)} (${r.date})</span><div class="text-gray-700 mt-0.5">${r.review}</div></div>`).join('');
+  } catch (e) {
+    box.innerHTML = `<div class="text-[11px] text-rose-600">${e.message}</div>`;
+  }
+}
+
 async function testNotify() {
+  playChaChing();
   const d = await api('/api/test_notify', { method: 'POST' });
-  alert(d.ntfy_enabled ? '🔔 ส่ง Push Notification เข้ามือถือ Android แล้วครับ!' : '🔔 บันทึกแจ้งเตือนในแอพแล้ว (ตั้งค่า NTFY_TOPIC เพื่อรับ Push เด้งบนมือถือ Android ตอนปิดจอ)');
+  const n = d.web_push_subs || 0;
+  alert(n > 0
+    ? `💰 Cha-Ching! ส่งแจ้งเตือนตรงเข้ามือถือ/เครื่องที่ผูกไว้แล้ว (${n} เครื่อง)!`
+    : '💰 Cha-Ching! (กดปุ่ม "🔔 เปิดแจ้งเตือน" สีเหลืองมุมขวาบนก่อน 1 ครั้ง เพื่อให้แจ้งเตือนเด้งขึ้นหน้าจอตอนปิดแอพด้วยครับ!)');
   loadDashboard();
 }
 
@@ -625,6 +728,7 @@ if (!PIN) {
   document.getElementById('pin-modal').classList.remove('hidden');
 } else {
   loadDashboard();
+  checkPushState();
 }
 </script>
 </body>

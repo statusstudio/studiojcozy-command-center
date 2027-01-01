@@ -13,6 +13,7 @@ tower-http = { version = "0.5", features = ["cors", "fs", "trace"] }
 chrono = { version = "0.4", features = ["serde"] }
 urlencoding = "2"
 regex = "1"
+web-push = { version = "0.10", default-features = false, features = ["hyper-client"] }
 
 [profile.release]
 opt-level = "z"
