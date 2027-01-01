@@ -419,13 +419,35 @@ async function runDiscoverShops() {
 
 function quickShop(name) { document.getElementById('shop-in').value = name; runShopScan(); }
 
+let lastShopKwAll = [];
+let showOnlyGold = true;
+
+function toggleKwMode(onlyGold) {
+  showOnlyGold = onlyGold;
+  const el = document.getElementById('shop-kw-cards');
+  if (!el) return;
+  const bGold = document.getElementById('btn-kw-gold');
+  const bAll = document.getElementById('btn-kw-all');
+  if (bGold && bAll) {
+    bGold.className = onlyGold ? 'px-2.5 py-1 rounded-full bg-amber-500 text-white font-bold' : 'px-2.5 py-1 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold';
+    bAll.className = !onlyGold ? 'px-2.5 py-1 rounded-full bg-pink-600 text-white font-bold' : 'px-2.5 py-1 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold';
+  }
+  const filtered = onlyGold
+    ? lastShopKwAll.filter(r => r.is_digital_gold !== false && r.comp <= 200 && Number(r.dcr || 0) >= 15)
+    : lastShopKwAll;
+  el.innerHTML = renderKwCards(filtered);
+}
+
 async function runShopScan() {
   const shop = document.getElementById('shop-in').value.trim();
   if (!shop) return;
   const out = document.getElementById('kw-out');
   out.innerHTML = '<div class="card p-4 text-center text-pink-600 font-semibold">⚡ Rust กำลังเจาะร้าน ' + shop + '...</div>';
   try {
-    const d = await api('/api/analyze_shop', { method: 'POST', body: JSON.stringify({ shop, max_keywords: 12 }) });
+    if (!allJobs.length) {
+      api('/api/queue').then(q => { if (q && q.ok) allJobs = q.jobs || []; }).catch(() => {});
+    }
+    const d = await api('/api/analyze_shop', { method: 'POST', body: JSON.stringify({ shop, max_keywords: 15 }) });
     if (!d.ok) { out.innerHTML = `<div class="card p-4 text-rose-600">${d.error}</div>`; return; }
     const s = d.shop;
     const topL = d.top_listings || [];
@@ -462,10 +484,14 @@ async function runShopScan() {
       </div>
       <div class="text-[10px] text-gray-400">*ประมาณการจาก ยอดขาย × ราคากลาง × 60% (เผื่อส่วนลดโปร Etsy เฉลี่ย 40% • ยังไม่หักค่าธรรมเนียม)</div>
     </div>`;
-    const allKw = (d.golden_keywords || []).filter(r => r.is_digital_gold !== false);
-    const lowComp = allKw.filter(r => r.comp <= 200);
-    const showKw = lowComp.length ? lowComp : allKw;
-    out.innerHTML = header + topHtml + renderKwCards(showKw);
+    lastShopKwAll = d.golden_keywords || [];
+    const goldCnt = lastShopKwAll.filter(r => r.is_digital_gold !== false && r.comp <= 200 && Number(r.dcr || 0) >= 15).length;
+    const filterBar = `<div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+      <button id="btn-kw-gold" onclick="toggleKwMode(true)" class="px-2.5 py-1 rounded-full bg-amber-500 text-white font-bold">🏆 เฉพาะคีย์ทองคำน่าทำ (${goldCnt})</button>
+      <button id="btn-kw-all" onclick="toggleKwMode(false)" class="px-2.5 py-1 rounded-full bg-white text-gray-600 border border-pink-200 font-semibold">📋 แท็กทั้งหมด (${lastShopKwAll.length})</button>
+    </div><div id="shop-kw-cards" class="space-y-2"></div>`;
+    out.innerHTML = header + topHtml + filterBar;
+    toggleKwMode(true);
   } catch (e) {}
 }
 
@@ -481,9 +507,11 @@ async function runKwScan() {
 }
 
 function renderKwCards(rows) {
-  if (!rows.length) return '<div class="card p-4 text-center text-gray-400">ไม่พบคีย์เวิร์ดดิจิทัลแท้ที่คู่แข่ง ≤ 200</div>';
+  if (!rows.length) return '<div class="card p-4 text-center text-gray-400 text-xs">ไม่พบคีย์เวิร์ดทองคำที่ผ่านเกณฑ์ (Digital ≥ 60%, Comp ≤ 200, DCR ≥ 15×)</div>';
+  const existingSet = new Set((allJobs || []).map(j => (j.keyword || '').trim().toLowerCase()));
   return rows.map(r => {
     const trap = r.is_digital_gold === false || r.tier === 'PHYSICAL_TRAP';
+    const inQueue = existingSet.has((r.keyword || '').trim().toLowerCase());
     const dcr = Number(r.dcr || 0);
     const dcrTxt = dcr >= 100 ? Math.round(dcr) : dcr.toFixed(1);
     const dcrBadge = trap ? ''
@@ -494,7 +522,9 @@ function renderKwCards(rows) {
     const digBadge = trap
       ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold ml-1">⚠️ ของจริง/วิวต่ำ (${r.digital_ratio ?? 0}%)</span>`
       : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold ml-1">📥 Digital ${r.digital_ratio ?? 100}%</span>`;
-    const btn = trap
+    const btn = inQueue
+      ? `<span class="px-2.5 py-1.5 rounded-xl bg-gray-100 text-gray-500 text-[10px] font-bold whitespace-nowrap">✅ อยู่ในคิวแล้ว</span>`
+      : trap
       ? `<span class="px-2.5 py-1.5 rounded-xl bg-gray-100 text-gray-400 text-[10px] font-bold whitespace-nowrap">🚫 ห้ามลงคิว</span>`
       : `<button onclick='addKwToQueue(this, ${JSON.stringify(r).replace(/'/g,"&#39;")})' class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold whitespace-nowrap">➕ ส่งเข้าคิว</button>`;
     return `
